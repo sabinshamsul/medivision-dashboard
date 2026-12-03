@@ -28,6 +28,46 @@ API.interceptors.request.use((config) => {
   return config;
 });
 
+// If the staff session is rejected (expired, revoked, or tampered with), sign out.
+API.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const sentStaffToken = Boolean(error.config?.headers?.Authorization);
+    if (error.response?.status === 401 && sentStaffToken && typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem('token');
+        window.localStorage.removeItem('user');
+      } catch (e) {
+        // ignore storage errors
+      }
+      if (window.location.pathname !== '/') {
+        window.location.href = '/';
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
+// Patients receive a private access token at self-registration. It is kept on
+// the registering device and is the only way to view that record without a staff login.
+const patientTokenKey = (id) => `medivision-patient-token-${id}`;
+
+export const savePatientToken = (id, token) => {
+  try {
+    if (token) window.localStorage.setItem(patientTokenKey(id), token);
+  } catch (e) {
+    // ignore storage errors
+  }
+};
+
+export const loadPatientToken = (id) => {
+  try {
+    return window.localStorage.getItem(patientTokenKey(id));
+  } catch (e) {
+    return null;
+  }
+};
+
 // Auth APIs
 export const login = (credentials) => API.post('/auth/login', credentials);
 export const register = (userData) => API.post('/auth/register', userData);
@@ -40,8 +80,11 @@ export const updatePatient = (id, data) => API.patch(`/patients/${id}`, data);
 export const deletePatient = (id) => API.delete(`/patients/${id}`);
 export const getStats = () => API.get('/patients/stats/overview');
 
-// Queue / Waiting screen
-export const getQueuePosition = (icNumber) => API.get(`/patients/queue?icNumber=${encodeURIComponent(icNumber)}`);
+// Waiting screen: the patient's own record + queue position (needs the patient access token)
+export const getMyRecord = (id, accessToken) =>
+  API.get(`/patients/${encodeURIComponent(id)}/self`, {
+    headers: { 'X-Patient-Token': accessToken }
+  });
 
 // Vitals submission (nurse)
 export const submitVitals = (patientId, vitals) => API.post(`/patients/${patientId}/vitals`, vitals);

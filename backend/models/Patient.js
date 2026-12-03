@@ -11,11 +11,15 @@ const patientSchema = new mongoose.Schema({
   },
   name: {
     type: String,
-    required: true
+    required: true,
+    trim: true,
+    maxlength: 200
   },
   icNumber: {
     type: String,
-    required: true
+    required: true,
+    trim: true,
+    maxlength: 30
   },
   dateOfBirth: {
     type: Date,
@@ -28,7 +32,9 @@ const patientSchema = new mongoose.Schema({
   },
   contactNumber: {
     type: String,
-    required: true
+    required: true,
+    trim: true,
+    maxlength: 40
   },
   bloodType: {
     type: String,
@@ -36,7 +42,16 @@ const patientSchema = new mongoose.Schema({
   },
   chiefComplaint: {
     type: String,
-    required: true
+    required: true,
+    trim: true,
+    maxlength: 2000
+  },
+
+  // SHA-256 hash of the secret token handed to the patient at self-registration.
+  // It lets the anonymous waiting screen read this one record; never returned by queries.
+  accessTokenHash: {
+    type: String,
+    select: false
   },
   arrivalTime: {
     type: Date,
@@ -91,7 +106,8 @@ const patientSchema = new mongoose.Schema({
     default: false
   },
   nurseOverrideReason: {
-    type: String
+    type: String,
+    maxlength: 2000
   },
   triagedBy: {
     type: String
@@ -114,20 +130,26 @@ const patientSchema = new mongoose.Schema({
 
   // Treatment record (entered by clinician)
   treatment: {
-    provisionalDiagnosis: String,
-    clinicalNotes: String,
-    treatmentGiven: String,
+    provisionalDiagnosis: { type: String, maxlength: 2000 },
+    clinicalNotes: { type: String, maxlength: 10000 },
+    treatmentGiven: { type: String, maxlength: 10000 },
     disposition: {
       type: String,
       enum: ['Discharge', 'Admit', 'Referral']
     },
-    dispositionReason: String,
+    dispositionReason: { type: String, maxlength: 2000 },
     treatedBy: String,
     treatmentStartTime: Date,
     treatmentEndTime: Date
   }
 }, {
-  timestamps: true
+  timestamps: true,
+  toJSON: {
+    transform: (doc, ret) => {
+      delete ret.accessTokenHash;
+      return ret;
+    }
+  }
 });
 
 module.exports = mongoose.model('Patient', patientSchema);

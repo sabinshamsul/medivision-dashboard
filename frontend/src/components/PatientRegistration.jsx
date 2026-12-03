@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { createPatient } from '../services/api';
+import { createPatient, savePatientToken } from '../services/api';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import mediVisionLogo from '../assets/MediVision-Logo.jpeg';
 
@@ -60,7 +60,9 @@ export default function PatientRegistration() {
         contactNumber: `${countryCode} ${phoneNumber}`,
       };
       const response = await createPatient(payload);
-      const newPatient = response.data;
+      const { accessToken, ...newPatient } = response.data;
+      // Keep the private access token on this device so the waiting screen can refresh
+      savePatientToken(newPatient._id, accessToken);
       // Navigate to waiting screen with patient data
       navigate(`/waiting/${newPatient._id}`, { state: { patient: newPatient } });
     } catch (err) {

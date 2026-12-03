@@ -52,19 +52,30 @@ brew services start mongodb-community
 sudo systemctl start mongod
 ```
 
-### 5️⃣ Create Demo Users (First Time Only)
+### 5️⃣ Configure the Backend
+```bash
+cd backend
+cp .env.example .env
+```
+Then edit `backend/.env`. At minimum set `MONGO_URI` and a long random `JWT_SECRET`. You can generate one with:
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+```
+The server refuses to start without `JWT_SECRET`.
+
+### 6️⃣ Create Staff Accounts (First Time Only)
 ```bash
 cd backend
 node createUsers.js
 ```
 
-You should see:
-```
-✅ Demo users created successfully!
-👤 Admin:     admin / admin123
-👨‍⚕️  Clinician: doctor / doctor123
-🏥 Patient:   patient / patient123
-```
+This creates (or resets) the `admin` and `doctor` accounts. Passwords are taken from
+`SEED_ADMIN_PASSWORD` / `SEED_CLINICIAN_PASSWORD` if set; otherwise a random password
+is generated and printed **once**. Copy the passwords from the output. There are no
+default passwords. Other users in the database are left untouched.
+
+Patients don't have accounts: they check in at `/register` and follow their status on the
+waiting screen of the device they registered on.
 
 ---
 
@@ -108,7 +119,7 @@ Open browser: **http://localhost:5173**
 4. Should see green success message
 
 ### Test Flow 2: Admin Dashboard
-1. Login with: `admin` / `admin123`
+1. Login as `admin` with the password printed by `createUsers.js`
 2. You should see:
    - Statistics cards (Total, Waiting, In Treatment, Discharged)
    - Pie chart (Triage Distribution)
@@ -117,7 +128,7 @@ Open browser: **http://localhost:5173**
 3. Try changing a patient status in the dropdown
 
 ### Test Flow 3: Clinician Dashboard
-1. Login with: `doctor` / `doctor123`
+1. Login as `doctor` with the password printed by `createUsers.js`
 2. You should see:
    - Quick stats cards
    - Waiting Queue tab

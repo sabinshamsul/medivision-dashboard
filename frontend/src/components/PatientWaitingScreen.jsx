@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
-import { getPatient, getQueuePosition } from '../services/api';
+import { getMyRecord, loadPatientToken } from '../services/api';
 import mediVisionLogo from '../assets/MediVision-Logo.jpeg';
 import {
   Clock, Users, Activity, CheckCircle, MapPin, Heart,
@@ -193,59 +193,45 @@ export default function PatientWaitingScreen() {
   const navigate = useNavigate();
   const [patient, setPatient] = useState(location.state?.patient || null);
   const [queueInfo, setQueueInfo] = useState(null);
-  const [loading, setLoading] = useState(!patient);
+  const [accessToken] = useState(() => loadPatientToken(id));
+  const [loading, setLoading] = useState(!patient && Boolean(accessToken));
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('medivision-dark') === 'true');
 
   useEffect(() => {
     localStorage.setItem('medivision-dark', darkMode);
   }, [darkMode]);
 
-  // Fetch patient data if not passed via navigation state
+  // Load the patient's own record and queue position, then poll every 15 seconds.
+  // Requires the access token saved on this device at registration.
   useEffect(() => {
-    if (!patient) {
-      const fetchPatient = async () => {
-        try {
-          const response = await getPatient(id);
-          setPatient(response.data);
-        } catch (error) {
-          console.error('Error fetching patient:', error);
-        } finally {
-          setLoading(false);
-        }
-      };
-      fetchPatient();
+    if (!accessToken) {
+      setLoading(false);
+      return;
     }
-  }, [id, patient]);
 
-  // Poll queue position every 15 seconds
-  useEffect(() => {
-    if (!patient?.icNumber) return;
-
-    const fetchQueue = async () => {
+    let cancelled = false;
+    const fetchRecord = async () => {
       try {
-        const response = await getQueuePosition(patient.icNumber);
-        const data = response.data;
-        setQueueInfo(data);
-        // Merge enriched data back into patient state
-        setPatient(prev => ({ ...prev, ...data }));
+        const { data } = await getMyRecord(id, accessToken);
+        if (cancelled) return;
+        setPatient(data);
+        setQueueInfo(data.position != null ? { position: data.position, totalWaiting: data.totalWaiting } : null);
       } catch (error) {
-        // Patient may no longer be in queue
-        if (error.response?.status === 404) {
-          // Re-fetch by ID to get latest state
-          try {
-            const res = await getPatient(id);
-            setPatient(res.data);
-          } catch (e) {
-            console.error('Error re-fetching patient:', e);
-          }
+        if (!cancelled && error.response?.status === 404) {
+          setPatient(null);
         }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     };
 
-    fetchQueue();
-    const interval = setInterval(fetchQueue, 15000);
-    return () => clearInterval(interval);
-  }, [patient?.icNumber, id]);
+    fetchRecord();
+    const interval = setInterval(fetchRecord, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [id, accessToken]);
 
   if (loading) {
     return (
@@ -264,6 +250,7 @@ export default function PatientWaitingScreen() {
         <div className="text-center">
           <AlertCircle className="mx-auto mb-4 text-white/50" size={48} />
           <p className="text-white/80">Registration not found. Please register at the check-in counter.</p>
+          <p className="text-white/60 text-sm mt-2 max-w-sm mx-auto">This page only works on the device you registered on. If you registered elsewhere, ask staff for your status.</p>
         </div>
       </div>
     );

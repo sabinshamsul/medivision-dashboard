@@ -1,17 +1,34 @@
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+import hmac
+import logging
+import os
+
+from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 import xgboost as xgb
 import numpy as np
 
-app = FastAPI(title="MediVision AI Triage Service")
+logger = logging.getLogger("medivision-ai")
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+# Only the Express backend calls this service (server-to-server), so no CORS
+# middleware is installed: browsers on other sites cannot call it.
+# The interactive /docs pages are disabled outside development.
+_expose_docs = os.getenv("ENABLE_DOCS", "").lower() in ("1", "true", "yes")
+app = FastAPI(
+    title="MediVision AI Triage Service",
+    docs_url="/docs" if _expose_docs else None,
+    redoc_url=None,
+    openapi_url="/openapi.json" if _expose_docs else None,
 )
+
+# Shared secret with the backend. When set, /predict requires X-API-Key.
+API_KEY = os.getenv("AI_SERVICE_API_KEY")
+if not API_KEY:
+    logger.warning("AI_SERVICE_API_KEY is not set; /predict is open to anyone who can reach this service")
+
+
+def require_api_key(x_api_key: str | None = Header(default=None)):
+    if API_KEY and not (x_api_key and hmac.compare_digest(x_api_key, API_KEY)):
+        raise HTTPException(status_code=401, detail="Invalid API key")
 
 # Load XGBoost model from JSON (safer than pickle, no arbitrary code execution)
 model = xgb.XGBClassifier()
@@ -55,10 +72,10 @@ class PredictResponse(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "model_features": MODEL_FEATURE_ORDER}
+    return {"status": "ok"}
 
 
-@app.post("/predict", response_model=PredictResponse)
+@app.post("/predict", response_model=PredictResponse, dependencies=[Depends(require_api_key)])
 def predict(req: PredictRequest):
     try:
         # Map API field names to model feature names
@@ -89,5 +106,6 @@ def predict(req: PredictRequest):
             yellow_risk=round(yellow_risk, 1),
             green_risk=round(green_risk, 1),
         )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("Prediction failed")
+        raise HTTPException(status_code=500, detail="Prediction failed")

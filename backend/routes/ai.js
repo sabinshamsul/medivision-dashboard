@@ -2,8 +2,14 @@ const express = require('express');
 const router = express.Router();
 const axios = require('axios');
 const Patient = require('../models/Patient');
+const { requireAuth, requireRole } = require('../middleware/auth');
+const { isObjectId } = require('../utils/http');
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:7860';
+// Shared secret for the FastAPI service (optional; must match its AI_SERVICE_API_KEY).
+const AI_SERVICE_API_KEY = process.env.AI_SERVICE_API_KEY;
+
+router.use(requireAuth, requireRole('admin', 'clinician'));
 
 function computeAge(dob) {
   const birth = new Date(dob);
@@ -18,6 +24,9 @@ function computeAge(dob) {
 router.post('/predict', async (req, res) => {
   try {
     const { patientId, vitals } = req.body;
+    if (!isObjectId(patientId) || !vitals || typeof vitals !== 'object') {
+      return res.status(400).json({ message: 'patientId and vitals are required' });
+    }
 
     const patient = await Patient.findById(patientId);
     if (!patient) {
@@ -40,7 +49,8 @@ router.post('/predict', async (req, res) => {
     };
 
     const aiResponse = await axios.post(`${AI_SERVICE_URL}/predict`, payload, {
-      timeout: 15000
+      timeout: 15000,
+      headers: AI_SERVICE_API_KEY ? { 'X-API-Key': AI_SERVICE_API_KEY } : {}
     });
 
     res.json({
@@ -55,8 +65,7 @@ router.post('/predict', async (req, res) => {
 
     res.status(200).json({
       aiPrediction: null,
-      error: 'AI service unavailable — using rule-based triage only',
-      details: error.message
+      error: 'AI service unavailable — using rule-based triage only'
     });
   }
 });

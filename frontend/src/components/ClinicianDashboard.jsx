@@ -294,7 +294,7 @@ export default function ClinicianDashboard() {
               <span>{doctorName}</span>
             </div>
             <button
-              onClick={() => { localStorage.clear(); window.location.href = '/'; }}
+              onClick={() => { localStorage.removeItem('token'); localStorage.removeItem('user'); window.location.href = '/'; }}
               className="flex items-center gap-2 bg-white/15 hover:bg-white/25 rounded-full px-4 py-2 text-white text-sm transition"
             >
               <LogOut size={15} />

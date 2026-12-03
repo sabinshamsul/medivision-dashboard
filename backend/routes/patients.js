@@ -13,6 +13,59 @@ const DISPOSITIONS = ['Discharge', 'Admit', 'Referral'];
 
 const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
+// A patient access token stops working 6 hours after discharge, and in any
+// case 48 hours after arrival, so a stale link (e.g. left in a shared kiosk's
+// history) can't be used to read the record later.
+const TOKEN_GRACE_AFTER_DISCHARGE_MS = 6 * 60 * 60 * 1000;
+const TOKEN_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+
+function patientTokenExpired(patient, now = Date.now()) {
+  if (patient.arrivalTime && now - new Date(patient.arrivalTime).getTime() > TOKEN_MAX_AGE_MS) return true;
+  const endedAt = patient.treatment?.treatmentEndTime;
+  if (patient.status === 'Discharged') {
+    const dischargedAt = endedAt ? new Date(endedAt).getTime() : new Date(patient.updatedAt).getTime();
+    if (now - dischargedAt > TOKEN_GRACE_AFTER_DISCHARGE_MS) return true;
+  }
+  return false;
+}
+
+// Only what the patient waiting screen displays. Clinical notes, diagnosis,
+// staff names and AI output stay staff-only.
+function toPatientView(patient) {
+  const p = patient.toJSON();
+  const v = p.vitalSigns || {};
+  const t = p.treatment || {};
+  return {
+    _id: p._id,
+    patientId: p.patientId,
+    queueNumber: p.queueNumber,
+    name: p.name,
+    icNumber: p.icNumber,
+    dateOfBirth: p.dateOfBirth,
+    gender: p.gender,
+    contactNumber: p.contactNumber,
+    chiefComplaint: p.chiefComplaint,
+    arrivalTime: p.arrivalTime,
+    status: p.status,
+    triageCategory: p.triageCategory,
+    triageTimestamp: p.triageTimestamp,
+    assignedLocation: p.assignedLocation,
+    assignedDoctor: p.assignedDoctor,
+    vitalSigns: {
+      heartRate: v.heartRate,
+      systolicBP: v.systolicBP,
+      diastolicBP: v.diastolicBP,
+      spO2: v.spO2,
+      temperature: v.temperature
+    },
+    treatment: {
+      disposition: t.disposition,
+      treatmentStartTime: t.treatmentStartTime,
+      treatmentEndTime: t.treatmentEndTime
+    }
+  };
+}
+
 // Self-registration is public. Allow a busy check-in kiosk (one shared IP)
 // while stopping scripted mass sign-ups.
 const registrationLimiter = rateLimit({
@@ -41,10 +94,6 @@ router.post('/', registrationLimiter, async (req, res) => {
       return res.status(400).json({ message: 'All registration fields are required' });
     }
 
-    // Generate patient ID
-    const count = await Patient.countDocuments();
-    const patientId = `P${String(count + 1).padStart(6, '0')}`;
-
     // Generate daily queue number
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
@@ -58,7 +107,6 @@ router.post('/', registrationLimiter, async (req, res) => {
     const accessToken = crypto.randomBytes(32).toString('base64url');
 
     const patient = new Patient({
-      patientId,
       queueNumber,
       name,
       icNumber,
@@ -70,7 +118,20 @@ router.post('/', registrationLimiter, async (req, res) => {
       status: 'Registered'
     });
 
-    const newPatient = await patient.save();
+    // Next sequential ID after the highest existing one (a count breaks after
+    // deletions). Retry if two registrations race for the same number.
+    let newPatient;
+    for (let attempt = 0; attempt < 5 && !newPatient; attempt++) {
+      const last = await Patient.findOne({ patientId: /^P\d+$/ }).sort({ patientId: -1 }).select('patientId').lean();
+      const next = (last ? parseInt(last.patientId.slice(1), 10) : 0) + 1;
+      patient.patientId = `P${String(next).padStart(6, '0')}`;
+      try {
+        newPatient = await patient.save();
+      } catch (err) {
+        if (err.code !== 11000 || !err.keyPattern?.patientId) throw err;
+      }
+    }
+    if (!newPatient) throw new Error('Could not allocate a patient ID');
     res.status(201).json({ ...newPatient.toJSON(), accessToken });
   } catch (error) {
     sendError(res, error, 400);
@@ -88,12 +149,13 @@ router.get('/:id/self', async (req, res) => {
 
     const expected = patient?.accessTokenHash ? Buffer.from(patient.accessTokenHash, 'hex') : null;
     const provided = isNonEmptyString(token) ? Buffer.from(hashToken(token), 'hex') : null;
-    if (!expected || !provided || expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
-      // Same response whether the id or the token is wrong, so ids can't be probed.
+    if (!expected || !provided || expected.length !== provided.length ||
+        !crypto.timingSafeEqual(expected, provided) || patientTokenExpired(patient)) {
+      // Same response whether the id or the token is wrong or expired, so ids can't be probed.
       return res.status(404).json({ message: 'Registration not found' });
     }
 
-    const result = patient.toJSON();
+    const result = toPatientView(patient);
     if (ACTIVE_STATUSES.includes(patient.status)) {
       // Count how many Registered patients arrived before this one
       result.position = await Patient.countDocuments({
@@ -381,8 +443,9 @@ router.patch('/:id', async (req, res) => {
       if (!STATUSES.includes(status)) {
         return res.status(400).json({ message: 'Invalid status' });
       }
-      if (status === 'In Treatment' && patient.status !== 'In Treatment') {
-        patient.assignedDoctor = displayDoctorName(req.user);
+      if (status === 'In Treatment' && patient.status !== 'In Treatment' && req.user.role === 'clinician') {
+        // Plain name: the waiting screen adds the "Dr." prefix itself.
+        patient.assignedDoctor = (req.user.name || req.user.username).replace(/^Dr\.\s*/, '');
       }
       patient.status = status;
     }

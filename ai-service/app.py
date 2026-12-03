@@ -20,14 +20,25 @@ app = FastAPI(
     openapi_url="/openapi.json" if _expose_docs else None,
 )
 
-# Shared secret with the backend. When set, /predict requires X-API-Key.
+# Shared secret with the backend: /predict requires a matching X-API-Key.
+# Fail closed: refuse to start without a key unless explicitly running in
+# local development (ALLOW_NO_API_KEY=1).
 API_KEY = os.getenv("AI_SERVICE_API_KEY")
+_allow_no_key = os.getenv("ALLOW_NO_API_KEY", "").lower() in ("1", "true", "yes")
 if not API_KEY:
-    logger.warning("AI_SERVICE_API_KEY is not set; /predict is open to anyone who can reach this service")
+    if not _allow_no_key:
+        raise RuntimeError(
+            "AI_SERVICE_API_KEY is not set. Set it (and the same value on the backend), "
+            "or set ALLOW_NO_API_KEY=1 for local development only."
+        )
+    logger.warning("ALLOW_NO_API_KEY is set: /predict is open to anyone who can reach this service")
 
 
 def require_api_key(x_api_key: str | None = Header(default=None)):
-    if API_KEY and not (x_api_key and hmac.compare_digest(x_api_key, API_KEY)):
+    if not API_KEY:
+        return
+    # Compare bytes so non-ASCII input is rejected with 401 rather than raising.
+    if not (x_api_key and hmac.compare_digest(x_api_key.encode("utf-8"), API_KEY.encode("utf-8"))):
         raise HTTPException(status_code=401, detail="Invalid API key")
 
 # Load XGBoost model from JSON (safer than pickle, no arbitrary code execution)

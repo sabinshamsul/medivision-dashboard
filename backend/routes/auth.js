@@ -11,14 +11,29 @@ const { sendError, isNonEmptyString } = require('../utils/http');
 const ASSIGNABLE_ROLES = ['admin', 'clinician'];
 const MIN_PASSWORD_LENGTH = 8;
 
-// Slow down password guessing: 10 failed attempts per IP per 15 minutes.
-const loginLimiter = rateLimit({
+// Slow down password guessing. Staff often share one hospital NAT IP, so the
+// tight limit is per IP + username (one person mistyping, or an attack on one
+// account, doesn't lock everyone out); a looser per-IP limit stops spraying.
+const loginLimitMessage = { message: 'Too many login attempts. Please try again in 15 minutes.' };
+const loginLimiterPerAccount = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
   skipSuccessfulRequests: true,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
-  message: { message: 'Too many login attempts. Please try again in 15 minutes.' }
+  keyGenerator: (req) => {
+    const username = typeof req.body?.username === 'string' ? req.body.username.toLowerCase().slice(0, 100) : '';
+    return `${rateLimit.ipKeyGenerator(req.ip)}|${username}`;
+  },
+  message: loginLimitMessage
+});
+const loginLimiterPerIp = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 100,
+  skipSuccessfulRequests: true,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: loginLimitMessage
 });
 
 // Register a staff account (admin only)
@@ -62,7 +77,7 @@ router.post('/register', requireAuth, requireRole('admin'), async (req, res) => 
 });
 
 // Login
-router.post('/login', loginLimiter, async (req, res) => {
+router.post('/login', loginLimiterPerIp, loginLimiterPerAccount, async (req, res) => {
   try {
     const { username, password } = req.body;
 

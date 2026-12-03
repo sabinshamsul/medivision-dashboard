@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const User = require('../models/User');
 
 // Verifies the Bearer token and loads the current user onto req.user.
@@ -15,6 +16,10 @@ async function requireAuth(req, res, next) {
   try {
     payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
   } catch (err) {
+    return res.status(401).json({ message: 'Invalid or expired session' });
+  }
+
+  if (typeof payload.id !== 'string' || !mongoose.Types.ObjectId.isValid(payload.id)) {
     return res.status(401).json({ message: 'Invalid or expired session' });
   }
 

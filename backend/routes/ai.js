@@ -61,7 +61,8 @@ router.post('/predict', async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('AI prediction error:', error.message);
+    // Surface the upstream status so e.g. a 401 (API key mismatch) is obvious in logs.
+    console.error('AI prediction error:', error.response?.status ?? '-', error.message);
 
     res.status(200).json({
       aiPrediction: null,
